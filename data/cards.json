@@ -1,0 +1,45 @@
+{
+  "cards": [
+	{
+	  "id": "fire_drake",
+	  "name": "Ember Drake",
+	  "type": "UNIT",
+	  "spell_speed": 1,
+	  "mana_cost": { "FIRE": 2, "COLORLESS": 1 },
+	  "mana_production": { "FIRE": 1 },
+	  "attack": 4,
+	  "max_hp": 5,
+	  "move_range": 2,
+	  "attack_range": 2,
+	  "resourceful_turns": 1,
+	  "keywords": ["ranged_pierce"],
+	  "effects": []
+	},
+	{
+  "id": "mirror_ward",
+  "name": "Mirror Ward",
+  "type": "TACTIC",
+  "spell_speed": 3,
+  "mana_cost": { "LIGHT": 1 },
+  "mana_production": { "LIGHT": 1 },
+  "trigger_event": "ON_SPELL_CAST",
+  "trigger_params": { "from_opponent": true },
+  "effects": [
+	{ "op": "NEGATE_SPELL", "amount": 0 }
+  ]
+},
+	{
+	  "id": "spark_bolt",
+	  "name": "Spark Bolt",
+	  "type": "SPELL",
+	  "spell_speed": 2,
+	  "mana_cost": { "FIRE": 1 },
+	  "mana_production": { "FIRE": 1, "WIND": 1 },
+	  "resourceful_turns": 0,
+	  "keywords": [],
+	  "effects": [
+		{ "op": "DAMAGE_UNIT", "amount": 3 }
+	  ]
+	}
+  ]
+}

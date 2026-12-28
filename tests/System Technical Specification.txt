@@ -1,0 +1,244 @@
+System Technical Specification (STS)
+Project: 2D Tactical Card Game (Headless Engine + Godot 4.5.1 MVC)
+Target Architecture: Single-Player, Model–View–Controller (MVC)
+Engine Baseline: Godot 4.5.1 (Portable CLI & Editor)
+Document Scope: Specification of the domain model, rule resolution, JSON data loading, combat/chain systems, and headless test harness established through the current turn.
+1. Architecture Overview (MVC Mapping)
+The system separates deterministic simulation from rendering and input handling so the ruleset can be verified via CLI (--headless) without scene dependencies.
+MVC Layer	Responsibility	Current Modules / Planned Nodes
+Model	Pure game state, card definitions, mana math, spatial grid, LIFO stack, and rule enforcement. Extends RefCounted (headless).	CardTypes (CardData, CardInstance), ManaResolver, BoardState, ChainStack, TacticRules, RuleEngine, ChainResolver, CardDatabase
+View	2D rendering of the 5×4 grid, hands, resource rows, set tactics, mana pools, health bars, and chain/combat animations.	Planned Godot 4.5.1 Node2D / Control scenes (subscribed to Model signals)
+Controller	Translates player input (hover, drag, click, pass, response choice) and single-player AI decisions into Model commands.	Planned Match Controller / AI Driver (calls RuleEngine and ChainResolver APIs)
+Design Invariants
+•	Separation of static vs. runtime state: CardData holds immutable definitions; CardInstance holds per-match uid, owner_id, zone, grid_pos, current_hp, current_atk, turn flags, and resource_turns_remaining.
+•	Single source of truth for zones: Cards move explicitly between DECK, HAND, RESOURCE_ROW, SET_TACTIC, BOARD, GRAVEYARD, and BANISHED.
+•	Deterministic signal emission: State mutations emit structured event dictionaries (combat_resolved, chain_resolved, game_over) rather than mutating UI nodes directly.
+2. Module Specifications
+2.1 CardTypes (card_types.gd)
+•	Enums:
+o	ManaColor: EARTH, WIND, WATER, DARK, LIGHT, FIRE, COLORLESS.
+o	CardType: UNIT, SPELL, TACTIC.
+o	Zone: DECK, HAND, RESOURCE_ROW, SET_TACTIC, BOARD, GRAVEYARD, BANISHED.
+•	CardData: id, name, card_type, spell_speed (default 1), mana_cost (Dictionary), mana_production (Dictionary), attack, max_hp, move_range, attack_range, resourceful_turns, keywords (Array[String]), plus metadata keys for effects, trigger_event, and trigger_params.
+•	CardInstance: uid, data, owner_id (0 = bottom/player, 1 = top/opponent or AI), zone, grid_pos (Vector2i(-1, -1) off-board), current_hp, current_atk, summoned_this_turn, has_acted_this_round, resource_turns_remaining, mana_produced_this_turn.
+2.2 ManaResolver (mana_resolver.gd)
+•	Carryover pool: Unspent mana persists across rounds unless spent.
+•	Cost payment algorithm (try_pay_cost):
+1.	Pays matching colored mana 1:1 first.
+2.	Converts any colored shortfall at a 2:1 tax using generic mana (_deduct_generic), prioritizing COLORLESS before remaining colors.
+3.	Pays COLORLESS costs using 1 mana of any color.
+4.	Returns a duplicated remaining pool dictionary on success, or null if unaffordable (atomic—no partial mutation).
+•	Production (add_to_pool): Accumulates multi-color production dictionaries into a player's pool.
+2.3 BoardState (board_state.gd)
+•	Grid dimensions: COLS = 5, ROWS = 4.
+o	Player 0 half: y in {0, 1}.
+o	Player 1 half: y in {2, 3}.
+•	Direct player coordinates: PLAYER_POS = { 0: Vector2i(2, -1), 1: Vector2i(2, 4) }.
+•	Distance metric: Chebyshev distance (max(|dx|, |dy|)), treating diagonals as distance 1.
+•	Blocking & movement: is_blocked_by_ally() steps along sign(to - from) and returns true if an allied unit occupies an intermediate tile. get_valid_moves() excludes occupied tiles and ally-blocked paths; can_attack_player() checks Chebyshev range and ally line-of-sight to PLAYER_POS[enemy_id].
+2.4 ChainStack & ChainResolver (chain_stack.gd, chain_resolver.gd)
+•	Spell Speed rules: SS1 cannot respond to non-empty chains; SS2+ can respond when spell_speed >= top_spell_speed().
+•	LIFO execution: resolve_all() pops items from the back of stack, tracks negated_uids for NEGATE_SPELL, and dispatches Unit summoning, Spell effects, or Tactic effects.
+•	Priority loop: Tracks priority_player and consecutive_chain_passes; two consecutive passes trigger resolve_all() and emit chain_resolved(events).
+2.5 TacticRules (tactic_rules.gd)
+Supports three activation modes evaluated by get_available_modes():
+1.	HAND_CONDITIONAL: From HAND when response trigger condition is met; pays mana_cost; uses native spell_speed.
+2.	SET_FREE: From SET_TACTIC when response trigger condition is met; 0 mana cost; uses native spell_speed.
+3.	HARD_CAST_SS1: From HAND or RESOURCE_ROW on own turn with empty chain; pays mana_cost; forces spell_speed = 1.
+2.6 RuleEngine (rule_engine.gd)
+•	Resource Row & Resourceful X: commit_to_resource_row() moves a hand card to RESOURCE_ROW, adds production to the pool, and sets resource_turns_remaining. At _end_round(), cards with 0 remaining move to GRAVEYARD; cards > 0 decrement by 1 and persist.
+•	Alternating activations: Units cannot move or attack on their summon turn (unless haste is present) and get one action per round (move or attack, not both).
+•	Combat APIs:
+o	unit_move() validates legality and alternates active_player.
+o	unit_attack() validates actor, target, Chebyshev range, and ally blocking; applies current_atk; calls _destroy_unit() on current_hp <= 0; alternates active_player.
+o	attack_player() validates direct attack eligibility; decrements player_hp; on <= 0 emits game_over(winner_id) and locks active_player, otherwise alternates active_player.
+2.7 CardDatabase & JSON Schema (card_database.gd, cards.json)
+•	Parses {"cards": [...]} via FileAccess + JSON.parse_string.
+•	Normalizes enum keys case-insensitively (COLOR_MAP, TYPE_MAP), filters zero/negative mana amounts, attaches effects, trigger_event, and trigger_params metadata, and instantiates CardInstance via create_instance().
+3. Data & Interface Contracts (View / Controller Boundary)
+•	Commands (Controller → Model): commit_to_resource_row, play_card_to_chain, set_tactic_face_down, activate_tactic, chain_resolver.respond_with_card, chain_resolver.pass_priority, unit_move, unit_attack, attack_player, pass_activation.
+•	Queries (View/Controller → Model): board.get_valid_moves, board.can_attack_player, can_unit_act, TacticRules.get_available_modes, ManaResolver.try_pay_cost.
+•	Events (Model → View/Controller): chain_resolved(events), combat_resolved(event), game_over(winner_id).
+4. Verification & Known Integration Constraints
+•	Headless CLI Runner: godot --headless --path . --script res://tests/test_engine_headless.gd (exit code 0 = pass, 1 = fail).
+•	Current Test Coverage: 2:1 mana conversion + colorless tax priority, all 3 Tactic modes, LIFO NEGATE_SPELL, Chebyshev distance & ally blocking, unit_attack() KO cleanup, and attack_player() lethal win.
+•	Known Defects / Follow-ups to Reconcile:
+1.	In _test_combat_cleanup_and_lethal_win(), mutate attacker.data.attack / sick_unit.data.attack (not CardInstance.attack), and isolate CardData per test to avoid cross-test mutation.
+2.	play_card_to_chain() removes cards from HAND/RESOURCE_ROW before open_chain(), and unit_attack() / attack_player() should also be verified against chain.is_empty() and GAME_OVER state guards.
+3.	Resource-row mana production vs. set_tactic_face_down() cost ordering should be explicitly documented in the single-player turn loop
+Controller & Single-Player AI Turn-Driver Specification
+Target: Godot 4.5.1 (Headless-compatible Controller + AI Driver on top of RuleEngine & ChainResolver)
+Role in MVC: Orchestrates human input and AI decisions into validated RuleEngine / ChainResolver commands, manages async UI response windows without blocking the simulation thread, and prevents re-entrancy or match-end races.
+1. Responsibilities & Boundaries
+Component	Owns	Does Not Own
+MatchController (Node)	Input routing, response/priority gating, async AI turn scheduling, command/event dispatch to View, match-over lock.	Mana math, Chebyshev geometry, LIFO stack rules, card effect execution.
+AIController (RefCounted)	Action scoring, legal-move/target selection, Tactic mode choice, priority pass/respond heuristics.	Direct mutation of BoardState, mana_pools, hands, or Node2D visuals.
+View (Control / Node2D)	Tile/card rendering, legal-move highlights, modal/prompt buttons (Activate, Set, Pass), animation queues.	Rule legality checks or active_player transitions.
+2. Controller State Machine
+Plaintext
+BOOT -> PLAYER_ACTION <-> AI_THINKING -> CHAIN_PRIORITY (Human | AI) -> ROUND_END (check GAME_OVER) -> GAME_OVER
+•	match_locked: bool: Set true on RuleEngine.game_over; rejects all subsequent commands and cancels pending AI timers.
+•	pending_response: Dictionary: Tracks active chain context (event_name, event_ctx, chain_depth) so the View can query TacticRules.get_available_modes() for legal response chips.
+•	Single-flight guard (is_busy: bool): Prevents double-clicks during View animations or overlapping AI ticks.
+3. Command & Priority Protocol
+3.1 Human Turn Commands (Player 0)
+1.	Resource Row: submit_resource(card) -> engine.commit_to_resource_row(0, card).
+2.	Play Card: submit_play_card(card, target_pos) -> engine.play_card_to_chain(0, card, target_pos). If a chain remains open (not engine.chain.is_empty()), enter CHAIN_PRIORITY with priority_player.
+3.	Set Tactic: submit_set_tactic(card) -> engine.set_tactic_face_down(0, card).
+4.	Hard-Cast Tactic: submit_hard_cast_tactic(card, target_pos) -> engine.activate_tactic(0, card, HARD_CAST_SS1, target_pos).
+5.	Unit Action: submit_unit_move(unit, dest), submit_unit_attack(unit, target_pos), submit_direct_attack(unit, 1), or submit_pass_activation().
+3.2 Chain Priority Loop (Shared by Human & AI)
+Whenever not engine.chain.is_empty():
+1.	Read prio := engine.chain_resolver.priority_player.
+2.	If prio == 0: View enables legal HAND_CONDITIONAL / SET_FREE Tactics (matching pending_response) plus Pass Priority.
+3.	If prio == 1: AIController.choose_chain_response(engine, 1, pending_response) returns either { "action": "PASS" } or { "action": "RESPOND", "card": ..., "mode": ..., "target_pos": ... }.
+4.	On pass_priority(): if resolve_all() fires, clear pending_response, drain View animation queue, and resume the outer activation loop.
+4. MatchController Contract (match_controller.gd)
+GDScript
+class_name MatchController
+extends Node
+
+signal state_changed(snapshot: Dictionary)
+signal prompt_response(player_id: int, options: Array)
+signal match_ended(winner_id: int)
+
+@export var ai_think_delay_sec: float = 0.35
+
+var engine: RuleEngine
+var ai: AIController
+var match_locked: bool = false
+var pending_response: Dictionary = {}
+var _ai_timer: SceneTreeTimer = null
+
+func bind(p_engine: RuleEngine, p_ai: AIController) -> void:
+	engine = p_engine
+	ai = p_ai
+	engine.combat_resolved.connect(_on_combat_resolved)
+	engine.chain_resolved.connect(_on_chain_resolved)
+	engine.game_over.connect(_on_game_over)
+	_pump_loop()
+
+func request_pass_activation(player_id: int) -> void:
+	if match_locked or player_id != 0 or not engine.chain.is_empty():
+		return
+	engine.pass_activation(0)
+	_pump_loop()
+
+func request_chain_pass(player_id: int) -> void:
+	if match_locked or player_id != 0 or engine.chain.is_empty():
+		return
+	if engine.chain_resolver.priority_player != 0:
+		return
+	engine.chain_resolver.pass_priority(engine, 0)
+	_pump_loop()
+
+func _pump_loop() -> void:
+	if match_locked or engine == null:
+		return
+	if not engine.chain.is_empty():
+		var prio := engine.chain_resolver.priority_player
+		if prio == 1:
+			_schedule_ai_step()
+		else:
+			prompt_response.emit(0, _collect_tactic_options(0))
+		return
+
+	if engine.active_player == 1:
+		_schedule_ai_step()
+	else:
+		state_changed.emit(_build_snapshot())
+
+func _schedule_ai_step() -> void:
+	if _ai_timer != null:
+		return
+	_ai_timer = get_tree().create_timer(ai_think_delay_sec)
+	_ai_timer.timeout.connect(func() -> void:
+		_ai_timer = null
+		if match_locked:
+			return
+		_execute_ai_step()
+		_pump_loop()
+	, CONNECT_ONE_SHOT)
+
+func _execute_ai_step() -> void:
+	if not engine.chain.is_empty():
+		var resp := ai.choose_chain_response(engine, 1, pending_response)
+		if resp.get("action", "PASS") == "RESPOND":
+			engine.activate_tactic(
+				1, resp["card"], resp["mode"], resp.get("target_pos", Vector2i.ZERO),
+				pending_response.get("event_name", ""), pending_response.get("event_ctx", {})
+			)
+		else:
+			engine.chain_resolver.pass_priority(engine, 1)
+		return
+
+	var action := ai.choose_turn_action(engine, 1)
+	match action.get("action", "PASS"):
+		"COMMIT_RESOURCE":
+			engine.commit_to_resource_row(1, action["card"])
+		"PLAY_CARD":
+			engine.play_card_to_chain(1, action["card"], action["target_pos"])
+		"SET_TACTIC":
+			engine.set_tactic_face_down(1, action["card"])
+		"MOVE":
+			engine.unit_move(1, action["unit"], action["dest"])
+		"ATTACK_UNIT":
+			engine.unit_attack(1, action["unit"], action["target_pos"])
+		"ATTACK_PLAYER":
+			engine.attack_player(1, action["unit"], 0)
+		_:
+			engine.pass_activation(1)
+
+func _collect_tactic_options(player_id: int) -> Array:
+	var out: Array = []
+	var ev_name: String = pending_response.get("event_name", "")
+	var ev_ctx: Dictionary = pending_response.get("event_ctx", {})
+	for zone_list in [engine.hands[player_id], engine.set_tactics[player_id]]:
+		for card in zone_list:
+			var modes := TacticRules.get_available_modes(engine, player_id, card, true, ev_name, ev_ctx)
+			if not modes.is_empty():
+				out.append({ "card": card, "modes": modes })
+	return out
+
+func _on_combat_resolved(event: Dictionary) -> void:
+	if event.get("type") == "DIRECT_ATTACK":
+		pending_response = {
+			"event_name": "ON_DIRECT_ATTACK",
+			"event_ctx": { "actor_id": event["attacker"].owner_id, "spell_speed": 0 }
+		}
+	state_changed.emit(_build_snapshot())
+
+func _on_chain_resolved(_events: Array) -> void:
+	pending_response.clear()
+	state_changed.emit(_build_snapshot())
+
+func _on_game_over(winner_id: int) -> void:
+	match_locked = true
+	if _ai_timer != null:
+		_ai_timer = null
+	match_ended.emit(winner_id)
+
+func _build_snapshot() -> Dictionary:
+	return {
+		"active_player": engine.active_player,
+		"round": engine.round_number,
+		"hp": engine.player_hp.duplicate(),
+		"chain_depth": engine.chain.stack.size()
+	}
+5. Single-Player AI Turn-Driver (ai_controller.gd)
+Use a priority-scored greedy policy (deterministic, zero external deps, easy to tune):
+1.	Lethal check (highest priority): If any ready AI unit satisfies board.can_attack_player(unit, 0) and unit.current_atk >= engine.player_hp[0], return ATTACK_PLAYER.
+2.	KO trades: For each ready AI unit and enemy unit in Chebyshev range without ally blocking, score KO_BONUS (100) + defender.current_atk * 10 - (0 if defender_survives else unit.current_atk * 8). Pick the highest positive score.
+3.	Advance toward middle-column direct lane (x = 2, y = 0): Among board.get_valid_moves(unit), score by chebyshev_dist(dest, Vector2i(2, -1)) reduction plus bonus for occupying row 1 or 2.
+4.	Resource & Deploy:
+o	If AI mana lacks needed colors for its highest-value hand card, commit a low-priority hand card (resourceful_turns > 0 preferred) to RESOURCE_ROW.
+o	Otherwise deploy the highest-value affordable UNIT onto an open tile in rows 2..3.
+5.	Chain Responses (choose_chain_response):
+o	Prefer SET_FREE negation Tactics when the top stack item is a SPELL or high-cost UNIT (saves mana).
+o	Only use HAND_CONDITIONAL if remaining AI mana after payment still affords a follow-up play or protects a unit worth >= 4 HP.
+o	Default to PASS to avoid burning counters on low-impact plays.
+6.	Fallback: PASS activation (lets both players cycle to _end_round()).
+6. Integration & Hardening Checklist
+•	Reconcile play_card_to_chain() zone removal: Keep cards in their source zone until open_chain() succeeds (or roll back on failure) so invalid plays never lose a card.
+•	Chain guard on combat: Confirm engine.chain.is_empty() inside can_unit_act() before allowing unit_move, unit_attack, or attack_player.
+•	Headless AI soak test: Run a SceneTree driver with ai_think_delay_sec = 0.0 for 200 rounds to assert zero softlocks (both players eventually pass/act until game_over or turn cap).

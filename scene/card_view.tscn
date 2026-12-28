@@ -1,0 +1,162 @@
+[gd_scene load_steps=5 format=3 uid="uid://doalveo4nhae"]
+
+[ext_resource type="Script" uid="uid://c5oct75c2ny5f" path="res://scene/card_view.gd" id="1_rfp45"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_frame"]
+bg_color = Color(0.11, 0.13, 0.17, 1)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.72, 0.65, 0.45, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_art"]
+bg_color = Color(0.18, 0.2, 0.26, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.35, 0.39, 0.48, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_back"]
+bg_color = Color(0.13, 0.11, 0.19, 1)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.55, 0.42, 0.78, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[node name="CardView" type="Control"]
+custom_minimum_size = Vector2(150, 210)
+layout_mode = 3
+anchors_preset = 0
+offset_right = 150.0
+offset_bottom = 210.0
+pivot_offset = Vector2(75, 105)
+script = ExtResource("1_rfp45")
+
+[node name="FaceRoot" type="PanelContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_frame")
+
+[node name="Margin" type="MarginContainer" parent="FaceRoot"]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 8
+
+[node name="VBox" type="VBoxContainer" parent="FaceRoot/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="Header" type="HBoxContainer" parent="FaceRoot/Margin/VBox"]
+layout_mode = 2
+
+[node name="NameLabel" type="Label" parent="FaceRoot/Margin/VBox/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Card Name"
+text_overrun_behavior = 3
+
+[node name="SpeedBadge" type="Label" parent="FaceRoot/Margin/VBox/Header"]
+layout_mode = 2
+text = "SS1"
+
+[node name="CostRow" type="HBoxContainer" parent="FaceRoot/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 3
+
+[node name="ArtPanel" type="PanelContainer" parent="FaceRoot/Margin/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_styles/panel = SubResource("StyleBoxFlat_art")
+
+[node name="ArtRect" type="TextureRect" parent="FaceRoot/Margin/VBox/ArtPanel"]
+layout_mode = 2
+expand_mode = 1
+stretch_mode = 6
+
+[node name="TypeRow" type="HBoxContainer" parent="FaceRoot/Margin/VBox"]
+layout_mode = 2
+
+[node name="TypeLabel" type="Label" parent="FaceRoot/Margin/VBox/TypeRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "UNIT"
+
+[node name="ResourceBadge" type="Label" parent="FaceRoot/Margin/VBox/TypeRow"]
+layout_mode = 2
+
+[node name="RulesLabel" type="RichTextLabel" parent="FaceRoot/Margin/VBox"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+scroll_active = false
+
+[node name="StatsRow" type="HBoxContainer" parent="FaceRoot/Margin/VBox"]
+layout_mode = 2
+
+[node name="AtkLabel" type="Label" parent="FaceRoot/Margin/VBox/StatsRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "ATK 0"
+
+[node name="HpLabel" type="Label" parent="FaceRoot/Margin/VBox/StatsRow"]
+layout_mode = 2
+text = "HP 0"
+horizontal_alignment = 2
+
+[node name="StatusOverlay" type="ColorRect" parent="."]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.06, 0.07, 0.1, 0.52)
+
+[node name="HighlightBorder" type="ColorRect" parent="."]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(1, 0.85, 0.25, 0.18)
+
+[node name="CardBack" type="PanelContainer" parent="."]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_back")
+
+[node name="BackLabel" type="Label" parent="CardBack"]
+layout_mode = 2
+text = "SET TACTIC"
+horizontal_alignment = 1
+vertical_alignment = 1
