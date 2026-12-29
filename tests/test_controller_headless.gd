@@ -14,6 +14,9 @@ func _initialize() -> void:
 func _run_all() -> void:
 	_test_database_and_dedup()
 	_test_controller_guards_and_chain_lock()
+	_test_deck_out_loss_mode()
+	_test_deck_out_mill_damage_mode()
+	_test_deck_out_no_op_mode()
 	_test_ai_soak_match()
 
 	if _failures.is_empty():
@@ -28,33 +31,27 @@ func _assert_true(cond: bool, label: String) -> void:
 	if not cond:
 		_failures.append(label)
 
-func _build_engine(db: CardDatabase, deck_ids: Array[String]) -> RuleEngine:
-	var engine := RuleEngine.new()
-	engine.player_hp = [20, 20]
-	engine.mana_pools = [{}, {}]
-	engine.hands = [[], []]
-	engine.resource_rows = [[], []]
-	engine.set_tactics = [[], []]
-	engine.graveyards = [[], []]
-	engine.active_player = 0
-	engine.round_number = 1
-	engine.consecutive_passes = 0
-
-	for player_id in [0, 1]:
-		var deck: Array[CardTypes.CardInstance] = []
-		for i in range(deck_ids.size() * 3):
-			var card_id := deck_ids[i % deck_ids.size()]
-			var inst := db.create_instance(card_id, player_id, _next_uid)
+func _build_deck(db: CardDatabase, deck_ids: Array[String], owner_id: int, copies: int = 2) -> Array:
+	var deck: Array = []
+	for _c in range(copies):
+		for card_id in deck_ids:
+			var inst := db.create_instance(card_id, owner_id, _next_uid)
 			_next_uid += 1
 			if inst != null:
-				inst.zone = CardTypes.Zone.DECK
 				deck.append(inst)
-		deck.shuffle()
-		for _j in range(min(OPENING_HAND_SIZE, deck.size())):
-			var card: CardTypes.CardInstance = deck.pop_front()
-			card.zone = CardTypes.Zone.HAND
-			engine.hands[player_id].append(card)
-		# Seed minimal starting mana so early plays/sets are testable in soak runs
+	return deck
+
+func _build_engine(db: CardDatabase, deck_ids: Array[String], mode: String = "LOSS", copies: int = 3) -> RuleEngine:
+	var engine := RuleEngine.new()
+	engine.deck_out_mode = mode
+	engine.deck_out_damage = 2
+	engine.draw_per_round = 1
+
+	var deck_0 := _build_deck(db, deck_ids, 0, copies)
+	var deck_1 := _build_deck(db, deck_ids, 1, copies)
+	engine.start_match(deck_0, deck_1, OPENING_HAND_SIZE, 42)
+
+	for player_id in [0, 1]:
 		ManaResolver.add_to_pool(engine.mana_pools[player_id], {
 			CardTypes.ManaColor.FIRE: 2,
 			CardTypes.ManaColor.LIGHT: 1,
@@ -73,7 +70,6 @@ func _test_database_and_dedup() -> void:
 	for id in ["fire_drake", "spark_bolt", "mirror_ward"]:
 		_assert_true(db.get_card_data(id) != null, "Missing card data for '%s'" % id)
 
-	# Guard against duplicate IDs in cards.json
 	var raw_file := FileAccess.open(CARDS_JSON_PATH, FileAccess.READ)
 	if raw_file != null:
 		var parsed = JSON.parse_string(raw_file.get_as_text())
@@ -93,28 +89,19 @@ func _test_controller_guards_and_chain_lock() -> void:
 	if not db.load_from_file(CARDS_JSON_PATH):
 		return
 
-	var engine := _build_engine(db, ["fire_drake", "spark_bolt", "mirror_ward"])
+	var engine := _build_engine(db, ["fire_drake", "spark_bolt", "mirror_ward"], "LOSS", 3)
 	var ai := AIController.new()
 	var mc := MatchController.new()
 	mc.ai_think_delay_sec = 0.0
 	root.add_child(mc)
 	mc.bind(engine, ai)
-	
-	var ended := false
-	var winner := -1
-	print("GUARD_PRE: mc_id=%d eng_id=%d connected=%s" % [
-	mc.get_instance_id(),
-	engine.get_instance_id(),
-	str(engine.game_over.is_connected(mc._on_game_over))
-])
-	
+
 	var guard_state := { "ended": false, "winner": -1 }
 	mc.match_ended.connect(func(w: int) -> void:
 		guard_state["ended"] = true
 		guard_state["winner"] = w
 	)
 
-	# Verify combat & move are blocked while a chain is open
 	var unit := db.create_instance("fire_drake", 0, _next_uid)
 	_next_uid += 1
 	unit.zone = CardTypes.Zone.BOARD
@@ -136,20 +123,106 @@ func _test_controller_guards_and_chain_lock() -> void:
 	_assert_true(not engine.can_unit_act(0, unit), "can_unit_act should be false while chain is open")
 	_assert_true(not mc.submit_unit_move(unit, Vector2i(2, 0)), "submit_unit_move should fail while chain is open")
 
-	# Resolve chain and verify match_locked rejects post-game commands
 	engine.chain_resolver.resolve_all(engine)
 	_assert_true(engine.chain.is_empty(), "Chain should be empty after resolve_all")
 
+	engine.match_ended = true
 	engine.game_over.emit(0)
-	
-	# Guard test
-	print("GUARD_POST: ended=%s winner=%d locked=%s phase=%d" % [
-		str(guard_state["ended"]), guard_state["winner"], str(mc.match_locked), mc.phase
-	])
+
 	_assert_true(guard_state["ended"] and guard_state["winner"] == 0, "match_ended did not fire with winner 0")
-	_assert_true(ended and winner == 0, "match_ended did not fire with winner 0")
 	_assert_true(mc.match_locked, "match_locked should be true after game_over")
 	_assert_true(not mc.submit_resource(unit), "Locked MatchController accepted submit_resource")
+
+	mc.queue_free()
+
+func _test_deck_out_loss_mode() -> void:
+	var db := CardDatabase.new()
+	if not db.load_from_file(CARDS_JSON_PATH):
+		return
+
+	var engine := RuleEngine.new()
+	engine.deck_out_mode = "LOSS"
+	engine.draw_per_round = 1
+
+	var deck_0 := _build_deck(db, ["fire_drake", "spark_bolt"], 0, 4) # 8 cards
+	var deck_1 := _build_deck(db, ["fire_drake", "spark_bolt"], 1, 4)
+	engine.start_match(deck_0, deck_1, OPENING_HAND_SIZE, 42) # 3 cards left per deck
+	_assert_true(not engine.match_ended and engine.get_deck_count(0) > 0, "Deck should survive opening draw")
+
+	var ai := AIController.new()
+	var mc := MatchController.new()
+	mc.ai_think_delay_sec = 0.0
+	root.add_child(mc)
+	mc.bind(engine, ai)
+
+	var state := { "exhausted_player": -1, "winner": -1 }
+	mc.deck_out_occurred.connect(func(pid: int) -> void: state["exhausted_player"] = pid)
+	mc.match_ended.connect(func(w: int) -> void: state["winner"] = w)
+
+	while engine.get_deck_count(0) > 0 and not engine.match_ended:
+		engine.draw_card(0, 1)
+
+	var res := engine.draw_card(0, 1)
+	_assert_true(res.get("reason", "") == "DECK_OUT_LOSS", "Expected DECK_OUT_LOSS, got %s" % str(res))
+	_assert_true(engine.match_ended and mc.match_locked, "Expected match_ended & match_locked on LOSS")
+	_assert_true(state["exhausted_player"] == 0 and state["winner"] == 1, "Expected P0 exhausted and P1 winner")
+
+	mc.queue_free()
+
+func _test_deck_out_mill_damage_mode() -> void:
+	var db := CardDatabase.new()
+	if not db.load_from_file(CARDS_JSON_PATH):
+		return
+
+	var engine := _build_engine(db, ["fire_drake"], "MILL_DAMAGE", 1)
+	engine.deck_out_damage = 5
+	var ai := AIController.new()
+	var mc := MatchController.new()
+	mc.ai_think_delay_sec = 0.0
+	root.add_child(mc)
+	mc.bind(engine, ai)
+
+	var state := { "hits": 0, "winner": -1 }
+	mc.deck_out_occurred.connect(func(_pid: int) -> void: state["hits"] += 1)
+	mc.match_ended.connect(func(w: int) -> void: state["winner"] = w)
+
+	while engine.get_deck_count(1) > 0:
+		engine.draw_card(1, 1)
+
+	var hp_before := engine.player_hp[1]
+	var res := engine.draw_card(1, 1)
+	_assert_true(res.get("reason", "") == "DECK_OUT_DAMAGE", "Expected DECK_OUT_DAMAGE")
+	_assert_true(engine.player_hp[1] == hp_before - 5, "Expected 5 mill damage")
+	_assert_true(not engine.match_ended, "Match should continue after non-lethal mill damage")
+	_assert_true(state["hits"] == 1, "Expected deck_out_occurred signal")
+
+	mc.queue_free()
+
+func _test_deck_out_no_op_mode() -> void:
+	var db := CardDatabase.new()
+	if not db.load_from_file(CARDS_JSON_PATH):
+		return
+
+	var engine := _build_engine(db, ["fire_drake"], "NO_OP", 1)
+	var ai := AIController.new()
+	var mc := MatchController.new()
+	mc.ai_think_delay_sec = 0.0
+	root.add_child(mc)
+	mc.bind(engine, ai)
+
+	var state := { "hits": 0, "ended": false }
+	mc.deck_out_occurred.connect(func(_pid: int) -> void: state["hits"] += 1)
+	mc.match_ended.connect(func(_w: int) -> void: state["ended"] = true)
+
+	while engine.get_deck_count(0) > 0:
+		engine.draw_card(0, 1)
+
+	var hp_before := engine.player_hp[0]
+	var res := engine.draw_card(0, 1)
+	_assert_true(res.get("reason", "") == "DECK_EMPTY", "Expected DECK_EMPTY")
+	_assert_true(engine.player_hp[0] == hp_before, "NO_OP should not deal mill damage")
+	_assert_true(not engine.match_ended and not state["ended"], "NO_OP should not end match")
+	_assert_true(state["hits"] == 1, "Expected deck_out_occurred signal")
 
 	mc.queue_free()
 
@@ -158,23 +231,17 @@ func _test_ai_soak_match() -> void:
 	if not db.load_from_file(CARDS_JSON_PATH):
 		return
 
-	var deck_ids: Array[String] = ["fire_drake", "spark_bolt", "mirror_ward"]
-	var engine := _build_engine(db, deck_ids)
+	var engine := _build_engine(db, ["fire_drake", "spark_bolt", "mirror_ward"], "LOSS", 4)
 	var ai := AIController.new()
 	var mc := MatchController.new()
 	mc.ai_think_delay_sec = 0.0
 	root.add_child(mc)
 	mc.bind(engine, ai)
 
-	var game_over_winner := -1
-	var state_updates := 0
-	var soak_state := { "winner": -1, "updates": 0 }
-	mc.match_ended.connect(func(w: int) -> void:
-		soak_state["winner"] = w
-	)
-	mc.state_changed.connect(func(_snap: Dictionary) -> void:
-		soak_state["updates"] += 1
-	)
+	var soak_state := { "winner": -1, "updates": 0, "deck_outs": 0 }
+	mc.match_ended.connect(func(w: int) -> void: soak_state["winner"] = w)
+	mc.state_changed.connect(func(_snap: Dictionary) -> void: soak_state["updates"] += 1)
+	mc.deck_out_occurred.connect(func(_pid: int) -> void: soak_state["deck_outs"] += 1)
 
 	var steps := 0
 	var prev_signature := ""
@@ -183,7 +250,6 @@ func _test_ai_soak_match() -> void:
 	while not mc.match_locked and engine.round_number <= MAX_ROUNDS and steps < MAX_STEPS:
 		steps += 1
 
-		# Drive Player 0 with deterministic policy so both sides can act/pass in CLI soak runs
 		if not engine.chain.is_empty():
 			if engine.chain_resolver.priority_player == 0:
 				var options: Array = mc._collect_tactic_options(0)
@@ -212,13 +278,15 @@ func _test_ai_soak_match() -> void:
 				_:
 					mc.submit_pass_activation()
 
-		var sig := "%d|%d|%d|%d|%d|%d" % [
+		var sig := "%d|%d|%d|%d|%d|%d|%d|%d" % [
 			engine.round_number,
 			engine.active_player,
 			engine.chain.stack.size(),
 			engine.chain_resolver.priority_player if not engine.chain.is_empty() else -1,
 			engine.player_hp[0],
-			engine.player_hp[1]
+			engine.player_hp[1],
+			engine.get_deck_count(0),
+			engine.get_deck_count(1)
 		]
 		if sig == prev_signature:
 			stall_count += 1
@@ -233,13 +301,15 @@ func _test_ai_soak_match() -> void:
 		_assert_true(engine.player_hp[0] >= 0 and engine.player_hp[1] >= 0, "Negative player HP detected")
 		_assert_true(engine.board.tiles.size() <= BoardState.COLS * BoardState.ROWS, "Board tile count exceeded grid bounds")
 
-	# Soak test summary & assertion
-	print("SOAK SUMMARY: steps=%d rounds=%d hp=%s winner=%d state_updates=%d" % [
+	print("SOAK SUMMARY: steps=%d rounds=%d hp=%s decks=[%d,%d] winner=%d updates=%d deck_outs=%d" % [
 		steps,
 		engine.round_number,
 		str(engine.player_hp),
+		engine.get_deck_count(0),
+		engine.get_deck_count(1),
 		soak_state["winner"],
-		soak_state["updates"]
+		soak_state["updates"],
+		soak_state["deck_outs"]
 	])
 
 	_assert_true(steps < MAX_STEPS, "Hit MAX_STEPS (%d) during soak test" % MAX_STEPS)

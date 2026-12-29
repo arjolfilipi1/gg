@@ -27,7 +27,7 @@ const MANA_SHORT := {
 	CardTypes.ManaColor.COLORLESS: "C",
 }
 
-@export var art_lookup: Dictionary = {} # Optional String card_id -> Texture2D
+@export var art_lookup: Dictionary = {}
 @export var hover_scale: float = 1.08
 @export var enable_drag: bool = true
 
@@ -35,6 +35,7 @@ var card_instance: CardTypes.CardInstance = null
 var face_down: bool = false
 var is_selectable: bool = false
 var is_ready_to_act: bool = false
+var _base_scale: Vector2 = Vector2.ONE
 var _is_dragging: bool = false
 var _drag_offset: Vector2 = Vector2.ZERO
 var _home_position: Vector2 = Vector2.ZERO
@@ -58,7 +59,13 @@ var _home_position: Vector2 = Vector2.ZERO
 func _ready() -> void:
 	mouse_entered.connect(_on_mouse_entered)
 	mouse_exited.connect(_on_mouse_exited)
+	_base_scale = scale
 	refresh()
+
+func set_base_scale(p_scale: Vector2) -> void:
+	_base_scale = p_scale
+	if not _is_dragging:
+		scale = _base_scale
 
 func bind_card(instance: CardTypes.CardInstance, force_face_down: bool = false) -> void:
 	card_instance = instance
@@ -116,6 +123,8 @@ func _card_type_name(t: CardTypes.CardType) -> String:
 			return "CARD"
 
 func _apply_owner_border(panel: PanelContainer) -> void:
+	if card_instance == null:
+		return
 	var style := panel.get_theme_stylebox("panel")
 	if style is StyleBoxFlat:
 		var copy := style.duplicate() as StyleBoxFlat
@@ -221,11 +230,11 @@ func _process(_delta: float) -> void:
 func _on_mouse_entered() -> void:
 	if card_instance == null or _is_dragging:
 		return
-	scale = Vector2.ONE * hover_scale
+	scale = _base_scale * hover_scale
 	card_hovered.emit(self, card_instance)
 
 func _on_mouse_exited() -> void:
 	if _is_dragging:
 		return
-	scale = Vector2.ONE
+	scale = _base_scale
 	card_unhovered.emit(self, card_instance)

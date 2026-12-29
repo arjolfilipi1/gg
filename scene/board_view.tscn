@@ -1,7 +1,8 @@
-[gd_scene load_steps=4 format=3 uid="uid://dyxjybsv5oybo"]
+[gd_scene load_steps=5 format=3 uid="uid://dyxjybsv5oybo"]
 
 [ext_resource type="Script" uid="uid://bbjvdq5rq7mgm" path="res://scene/board_view.gd" id="1_478ve"]
 [ext_resource type="PackedScene" uid="uid://doalveo4nhae" path="res://scene/card_view.tscn" id="2_card_view"]
+
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_board_bg"]
 bg_color = Color(0.07, 0.08, 0.11, 1)
 border_width_left = 2
@@ -28,6 +29,7 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_478ve")
 card_view_scene = ExtResource("2_card_view")
+
 [node name="BoardPanel" type="PanelContainer" parent="."]
 layout_mode = 1
 anchors_preset = 10

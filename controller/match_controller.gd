@@ -4,6 +4,7 @@ extends Node
 signal state_changed(snapshot: Dictionary)
 signal prompt_response(player_id: int, options: Array)
 signal match_ended(winner_id: int)
+signal deck_out_occurred(player_id: int)
 
 enum Phase {
 	BOOT,
@@ -28,23 +29,23 @@ var _last_round_seen: int = 1
 func bind(p_engine: RuleEngine, p_ai: AIController) -> void:
 	engine = p_engine
 	ai = p_ai
-	match_locked = false
+	match_locked = engine.match_ended if engine != null else false
 	is_busy = false
 	pending_response.clear()
 	_last_round_seen = engine.round_number if engine != null else 1
-	phase = Phase.PLAYER_ACTION
+	phase = Phase.GAME_OVER if match_locked else Phase.PLAYER_ACTION
 
 	if not engine.combat_resolved.is_connected(_on_combat_resolved):
 		engine.combat_resolved.connect(_on_combat_resolved)
 	if engine.chain_resolver != null and not engine.chain_resolver.chain_resolved.is_connected(_on_chain_resolved):
 		engine.chain_resolver.chain_resolved.connect(_on_chain_resolved)
-	if not engine.game_over.is_connected(_on_game_over):
-		engine.game_over.connect(_on_game_over)
 	if not engine.deck_exhausted.is_connected(_on_deck_exhausted):
 		engine.deck_exhausted.connect(_on_deck_exhausted)
+	if not engine.game_over.is_connected(_on_game_over):
+		engine.game_over.connect(_on_game_over)
+
 	_pump_loop()
-func _on_deck_exhausted(player_id: int) -> void:
-	state_changed.emit(_build_snapshot())
+
 func set_busy(busy: bool) -> void:
 	is_busy = busy
 	if not is_busy and not match_locked:
@@ -132,7 +133,7 @@ func submit_chain_response(
 	mode: int,
 	target_pos: Vector2i
 ) -> bool:
-	if match_locked or is_busy or engine == null or engine.chain.is_empty():
+	if match_locked or is_busy or engine == null or engine.match_ended or engine.chain.is_empty():
 		return false
 	if engine.chain_resolver.priority_player != 0:
 		return false
@@ -149,7 +150,7 @@ func submit_chain_response(
 	return ok
 
 func request_chain_pass(player_id: int) -> void:
-	if match_locked or is_busy or player_id != 0 or engine == null or engine.chain.is_empty():
+	if match_locked or is_busy or player_id != 0 or engine == null or engine.match_ended or engine.chain.is_empty():
 		return
 	if engine.chain_resolver.priority_player != 0:
 		return
@@ -159,7 +160,7 @@ func request_chain_pass(player_id: int) -> void:
 # --- Internal Loop ---
 
 func _can_human_act_on_turn(player_id: int = 0) -> bool:
-	if match_locked or is_busy or engine == null:
+	if match_locked or is_busy or engine == null or engine.match_ended:
 		return false
 	if player_id != 0 or engine.active_player != 0:
 		return false
@@ -170,10 +171,17 @@ func _emit_state_and_pump() -> void:
 		return
 	_check_round_transition()
 	state_changed.emit(_build_snapshot())
+	if engine.match_ended:
+		_on_game_over(1 - engine.active_player)
+		return
 	_pump_loop()
 
 func _pump_loop() -> void:
 	if match_locked or is_busy or engine == null:
+		return
+	if engine.match_ended:
+		match_locked = true
+		phase = Phase.GAME_OVER
 		return
 
 	_check_round_transition()
@@ -195,7 +203,7 @@ func _pump_loop() -> void:
 		phase = Phase.PLAYER_ACTION
 
 func _schedule_ai_step() -> void:
-	if _ai_timer != null or match_locked:
+	if _ai_timer != null or match_locked or engine.match_ended:
 		return
 
 	if ai_think_delay_sec <= 0.0 or not is_inside_tree():
@@ -206,14 +214,14 @@ func _schedule_ai_step() -> void:
 	_ai_timer = get_tree().create_timer(ai_think_delay_sec)
 	_ai_timer.timeout.connect(func() -> void:
 		_ai_timer = null
-		if match_locked or is_busy:
+		if match_locked or is_busy or engine.match_ended:
 			return
 		_execute_ai_step()
 		_pump_loop()
 	, CONNECT_ONE_SHOT)
 
 func _execute_ai_step() -> void:
-	if ai == null or engine == null or match_locked:
+	if ai == null or engine == null or match_locked or engine.match_ended:
 		return
 
 	if not engine.chain.is_empty():
@@ -270,6 +278,11 @@ func _check_round_transition() -> void:
 		_last_round_seen = engine.round_number
 		phase = Phase.ROUND_END
 
+func _on_deck_exhausted(player_id: int) -> void:
+	deck_out_occurred.emit(player_id)
+	if not match_locked:
+		state_changed.emit(_build_snapshot())
+
 func _on_combat_resolved(event: Dictionary) -> void:
 	if match_locked:
 		return
@@ -289,6 +302,8 @@ func _on_chain_resolved(_events: Array) -> void:
 	state_changed.emit(_build_snapshot())
 
 func _on_game_over(winner_id: int) -> void:
+	if match_locked:
+		return
 	match_locked = true
 	is_busy = false
 	phase = Phase.GAME_OVER
@@ -305,5 +320,6 @@ func _build_snapshot() -> Dictionary:
 		"deck_counts": [engine.get_deck_count(0), engine.get_deck_count(1)],
 		"mana_pools": [engine.mana_pools[0].duplicate(), engine.mana_pools[1].duplicate()],
 		"chain_depth": engine.chain.stack.size(),
-		"priority_player": engine.chain_resolver.priority_player if not engine.chain.is_empty() else -1
+		"priority_player": engine.chain_resolver.priority_player if not engine.chain.is_empty() else -1,
+		"match_ended": engine.match_ended
 	}
