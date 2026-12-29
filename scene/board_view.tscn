@@ -1,24 +1,35 @@
-[gd_scene load_steps=5 format=3 uid="uid://dyxjybsv5oybo"]
+[gd_scene load_steps=7 format=3 uid="uid://dyxjybsv5oybo"]
 
 [ext_resource type="Script" uid="uid://bbjvdq5rq7mgm" path="res://scene/board_view.gd" id="1_478ve"]
 [ext_resource type="PackedScene" uid="uid://doalveo4nhae" path="res://scene/card_view.tscn" id="2_card_view"]
+[ext_resource type="PackedScene" uid="uid://7uaxmmu8al5e" path="res://scene/card_action_panel.tscn" id="3_nbk8c"]
 
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_board_bg"]
-bg_color = Color(0.07, 0.08, 0.11, 1)
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bg"]
+bg_color = Color(0.06, 0.07, 0.1, 1)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_board_panel"]
+bg_color = Color(0.09, 0.11, 0.15, 0.96)
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-border_color = Color(0.24, 0.28, 0.36, 1)
-corner_radius_top_left = 12
-corner_radius_top_right = 12
-corner_radius_bottom_right = 12
-corner_radius_bottom_left = 12
+border_color = Color(0.28, 0.34, 0.44, 1)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
 
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_hand_bg"]
-bg_color = Color(0.09, 0.1, 0.14, 0.92)
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_zone_panel"]
+bg_color = Color(0.11, 0.13, 0.18, 0.92)
+border_width_left = 2
 border_width_top = 2
-border_color = Color(0.32, 0.36, 0.45, 1)
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.36, 0.41, 0.52, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
 
 [node name="BoardView" type="Control"]
 layout_mode = 3
@@ -30,33 +41,47 @@ grow_vertical = 2
 script = ExtResource("1_478ve")
 card_view_scene = ExtResource("2_card_view")
 
+[node name="Backdrop" type="Panel" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_bg")
+
 [node name="BoardPanel" type="PanelContainer" parent="."]
 layout_mode = 1
-anchors_preset = 10
-anchor_right = 1.0
-offset_left = 24.0
-offset_top = 18.0
-offset_right = -24.0
-offset_bottom = 520.0
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -428.0
+offset_top = -323.0
+offset_right = 432.0
+offset_bottom = 317.0
 grow_horizontal = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_board_bg")
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_board_panel")
 
 [node name="BoardMargin" type="MarginContainer" parent="BoardPanel"]
 layout_mode = 2
-theme_override_constants/margin_left = 16
+theme_override_constants/margin_left = 18
 theme_override_constants/margin_top = 14
-theme_override_constants/margin_right = 16
+theme_override_constants/margin_right = 18
 theme_override_constants/margin_bottom = 14
 
 [node name="BoardVBox" type="VBoxContainer" parent="BoardPanel/BoardMargin"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 10
 
 [node name="TopPlayerTarget" type="Button" parent="BoardPanel/BoardMargin/BoardVBox"]
-custom_minimum_size = Vector2(220, 34)
+custom_minimum_size = Vector2(300, 38)
 layout_mode = 2
 size_flags_horizontal = 4
-text = "Player 1 (Top) — Direct Target"
+text = "Player 1 (Top) — HP 20 | Deck 0"
 
 [node name="GridStage" type="Control" parent="BoardPanel/BoardMargin/BoardVBox"]
 layout_mode = 2
@@ -69,8 +94,8 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/h_separation = 8
-theme_override_constants/v_separation = 8
+theme_override_constants/h_separation = 10
+theme_override_constants/v_separation = 10
 columns = 5
 
 [node name="UnitLayer" type="Control" parent="BoardPanel/BoardMargin/BoardVBox/GridStage"]
@@ -83,10 +108,80 @@ grow_vertical = 2
 mouse_filter = 2
 
 [node name="BottomPlayerTarget" type="Button" parent="BoardPanel/BoardMargin/BoardVBox"]
-custom_minimum_size = Vector2(220, 34)
+custom_minimum_size = Vector2(300, 38)
 layout_mode = 2
 size_flags_horizontal = 4
-text = "Player 0 (Bottom) — Direct Target"
+text = "Player 0 (Bottom) — HP 20 | Deck 0"
+
+[node name="EnemyDeckPanel" type="PanelContainer" parent="."]
+layout_mode = 0
+offset_left = 1.0
+offset_top = 5.0
+offset_right = 151.0
+offset_bottom = 155.0
+theme_override_styles/panel = SubResource("StyleBoxFlat_zone_panel")
+
+[node name="EnemyDeckLabel" type="Label" parent="EnemyDeckPanel"]
+layout_mode = 2
+text = "ENEMY DECK"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="PlayerDeckPanel" type="PanelContainer" parent="."]
+layout_mode = 0
+offset_left = 1008.0
+offset_top = 468.0
+offset_right = 1178.0
+offset_bottom = 648.0
+theme_override_styles/panel = SubResource("StyleBoxFlat_zone_panel")
+
+[node name="PlayerDeckLabel" type="Label" parent="PlayerDeckPanel"]
+layout_mode = 2
+text = "PLAYER DECK"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="EnemyManaPanel" type="PanelContainer" parent="."]
+layout_mode = 0
+offset_left = 1013.0
+offset_right = 1183.0
+offset_bottom = 150.0
+theme_override_styles/panel = SubResource("StyleBoxFlat_zone_panel")
+
+[node name="EnemyManaLabel" type="Label" parent="EnemyManaPanel"]
+layout_mode = 2
+text = "ENEMY MANA"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="PlayerManaPanel" type="PanelContainer" parent="."]
+layout_mode = 0
+offset_left = 1.0
+offset_top = 489.0
+offset_right = 171.0
+offset_bottom = 639.0
+theme_override_styles/panel = SubResource("StyleBoxFlat_zone_panel")
+
+[node name="PlayerManaLabel" type="Label" parent="PlayerManaPanel"]
+layout_mode = 2
+text = "PLAYER MANA"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="EnemyHandBar" type="HBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 420.0
+offset_top = 12.0
+offset_right = -420.0
+offset_bottom = 78.0
+grow_horizontal = 2
+alignment = 1
+
+[node name="EnemyHandLabel" type="Label" parent="EnemyHandBar"]
+layout_mode = 2
+text = "Enemy Hand: 0"
 
 [node name="HandPanel" type="PanelContainer" parent="."]
 layout_mode = 1
@@ -97,7 +192,7 @@ anchor_bottom = 1.0
 offset_top = -238.0
 grow_horizontal = 2
 grow_vertical = 0
-theme_override_styles/panel = SubResource("StyleBoxFlat_hand_bg")
+theme_override_styles/panel = SubResource("StyleBoxFlat_zone_panel")
 
 [node name="HandMargin" type="MarginContainer" parent="HandPanel"]
 layout_mode = 2
@@ -108,6 +203,7 @@ theme_override_constants/margin_bottom = 10
 
 [node name="HandScroll" type="ScrollContainer" parent="HandPanel/HandMargin"]
 layout_mode = 2
+size_flags_vertical = 3
 vertical_scroll_mode = 0
 
 [node name="HandContainer" type="HBoxContainer" parent="HandPanel/HandMargin/HandScroll"]
@@ -115,3 +211,101 @@ layout_mode = 2
 size_flags_horizontal = 6
 size_flags_vertical = 4
 theme_override_constants/separation = 12
+
+[node name="ButtonContainer" type="VBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 6
+anchor_left = 1.0
+anchor_top = 0.5
+anchor_right = 1.0
+anchor_bottom = 0.5
+offset_left = -138.0
+offset_top = -121.0
+offset_right = -25.0
+grow_horizontal = 0
+grow_vertical = 2
+theme_override_constants/separation = 14
+
+[node name="EndTurnButton" type="Button" parent="ButtonContainer"]
+layout_mode = 2
+disabled = true
+text = "End Turn"
+
+[node name="CancelAttackButton" type="Button" parent="ButtonContainer"]
+layout_mode = 2
+disabled = true
+text = "Cancel Attack"
+
+[node name="PassPriorityButton" type="Button" parent="ButtonContainer"]
+layout_mode = 2
+text = "Pass Priority"
+
+[node name="StatusVBox" type="VBoxContainer" parent="."]
+layout_mode = 0
+offset_left = 3.0
+offset_top = 240.0
+offset_right = 74.0
+offset_bottom = 325.0
+theme_override_constants/separation = 8
+
+[node name="TurnLabel" type="Label" parent="StatusVBox"]
+layout_mode = 2
+text = "Turn: -"
+
+[node name="PriorityLabel" type="Label" parent="StatusVBox"]
+layout_mode = 2
+text = "Priority: -"
+
+[node name="ChainLabel" type="Label" parent="StatusVBox"]
+layout_mode = 2
+text = "Chain: 0"
+
+[node name="ConfirmOverlay" type="CanvasLayer" parent="."]
+visible = false
+
+[node name="Backdrop" type="ColorRect" parent="ConfirmOverlay"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0, 0, 0, 0.45)
+
+[node name="Panel" type="PanelContainer" parent="ConfirmOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -200.0
+offset_top = -70.0
+offset_right = 200.0
+offset_bottom = 70.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBox" type="VBoxContainer" parent="ConfirmOverlay/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="Message" type="Label" parent="ConfirmOverlay/Panel/VBox"]
+layout_mode = 2
+text = "Confirm?"
+horizontal_alignment = 1
+
+[node name="Buttons" type="HBoxContainer" parent="ConfirmOverlay/Panel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 20
+alignment = 1
+
+[node name="ConfirmButton" type="Button" parent="ConfirmOverlay/Panel/VBox/Buttons"]
+layout_mode = 2
+text = "Yes"
+
+[node name="CancelButton" type="Button" parent="ConfirmOverlay/Panel/VBox/Buttons"]
+layout_mode = 2
+text = "No"
+
+[node name="CardActionPanel" parent="." instance=ExtResource("3_nbk8c")]
+layout_mode = 0

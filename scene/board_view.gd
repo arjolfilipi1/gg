@@ -14,6 +14,7 @@ signal response_option_selected(card: CardTypes.CardInstance, mode: int, target_
 signal chain_pass_requested()
 signal match_end_displayed(winner_id: int)
 signal deck_out_notified(player_id: int)
+signal card_action_requested(action_id: String, card: CardTypes.CardInstance)
 
 @export var card_view_scene: PackedScene
 @export var board_unit_scale: Vector2 = Vector2(0.72, 0.72)
@@ -44,6 +45,13 @@ var _input_locked: bool = false
 @onready var tiles_grid: GridContainer = $BoardPanel/BoardMargin/BoardVBox/GridStage/TilesGrid
 @onready var unit_layer: Control = $BoardPanel/BoardMargin/BoardVBox/GridStage/UnitLayer
 @onready var hand_container: HBoxContainer = $HandPanel/HandMargin/HandScroll/HandContainer
+@onready var hand_panel: PanelContainer = $HandPanel
+@onready var pass_priority_button: Button = get_node_or_null("ButtonContainer/PassPriorityButton")
+@onready var end_turn_button: Button = get_node_or_null("ButtonContainer/EndTurnButton")
+@onready var turn_label: Label = get_node_or_null("StatusVBox/TurnLabel")
+@onready var priority_label: Label = get_node_or_null("StatusVBox/PriorityLabel")
+@onready var chain_label: Label = get_node_or_null("StatusVBox/ChainLabel")
+@onready var action_panel: CardActionPanel = get_node_or_null("CardActionPanel")
 
 func _ready() -> void:
 	_build_grid_tiles()
@@ -56,7 +64,23 @@ func _ready() -> void:
 			direct_attack_clicked.emit(0)
 	)
 	grid_stage.resized.connect(_reposition_all_units)
-	
+	if action_panel != null:
+		action_panel.action_requested.connect(func(action_id: String, card: CardTypes.CardInstance) -> void:
+			card_action_requested.emit(action_id, card)
+		)
+		action_panel.panel_hovered.connect(func(active: bool) -> void:
+			if not active:
+				action_panel.schedule_hide()
+		)
+	if pass_priority_button != null:
+		pass_priority_button.pressed.connect(func() -> void:
+			if controller == null or controller.engine == null or controller.match_locked or controller.is_busy:
+				return
+			if not controller.engine.chain.is_empty():
+				request_response_pass()
+			else:
+				controller.request_pass_activation(viewer_player_id)
+		)
 func bind_controller(p_controller: MatchController, p_viewer_player_id: int = 0) -> void:
 	_disconnect_controller()
 	controller = p_controller
@@ -99,8 +123,9 @@ func sync_from_engine(engine: RuleEngine, p_viewer_player_id: int = 0, ready_uid
 		return
 	viewer_player_id = p_viewer_player_id
 	_sync_board_units(engine.board, ready_uids)
-	_sync_hand(engine.hands.get(viewer_player_id) or [])
-	_reposition_all_units()
+	var viewer_player_hand = engine.hands.get(viewer_player_id)
+	_sync_hand( viewer_player_hand)
+	call_deferred("_reposition_all_units")
 
 func clear_highlights() -> void:
 	_selected_tile = Vector2i(-1, -1)
@@ -111,7 +136,7 @@ func clear_highlights() -> void:
 	bottom_player_target.modulate = Color.WHITE
 	for view in _unit_views.values():
 		view.set_highlight(false)
-
+	action_panel.hide_panel()
 func apply_highlights(
 	selected_pos: Vector2i = Vector2i(-1, -1),
 	move_tiles: Array[Vector2i] = [],
@@ -163,7 +188,7 @@ func _disconnect_controller() -> void:
 func _on_controller_state_changed(snapshot: Dictionary) -> void:
 	latest_snapshot = snapshot.duplicate(true)
 	_apply_snapshot_to_targets(latest_snapshot)
-
+	print("snapshot:",snapshot)
 	if controller != null and controller.engine != null:
 		var ready_uids := _collect_ready_unit_uids(controller.engine, viewer_player_id)
 		sync_from_engine(controller.engine, viewer_player_id, ready_uids)
@@ -195,7 +220,12 @@ func _apply_snapshot_to_targets(snapshot: Dictionary) -> void:
 	var p1_hp := int(hp[1]) if hp.size() > 1 else 20
 	var p0_deck := int(decks[0]) if decks.size() > 0 else 0
 	var p1_deck := int(decks[1]) if decks.size() > 1 else 0
-
+	if turn_label != null:
+		turn_label.text = "Round %d | P%d" % [int(snapshot.get("round", 1)), int(snapshot.get("active_player", 0))]
+	if priority_label != null:
+		priority_label.text = "Priority: %s" % str(snapshot.get("priority_player", -1))
+	if chain_label != null:
+		chain_label.text = "Chain: %d" % int(snapshot.get("chain_depth", 0))
 	top_player_target.text = "Player 1 (Top) — HP %d | Deck %d" % [p1_hp, p1_deck]
 	bottom_player_target.text = "Player 0 (Bottom) — HP %d | Deck %d" % [p0_hp, p0_deck]
 
@@ -323,17 +353,31 @@ func _sync_board_units(board: BoardState, ready_uids: Dictionary) -> void:
 		old_view.queue_free()
 
 func _reposition_all_units() -> void:
+	if not is_node_ready() or unit_layer == null:
+		return
+	unit_layer.queue_redraw()
 	for uid in _unit_views.keys():
 		var view: CardView = _unit_views[uid]
-		if view.card_instance == null:
+		if view == null or view.card_instance == null:
 			continue
 		var pos: Vector2i = view.card_instance.grid_pos
 		if not _tile_buttons.has(pos):
 			continue
 		var tile_btn: Button = _tile_buttons[pos]
-		var tile_rect := Rect2(tile_btn.global_position - unit_layer.global_position, tile_btn.size)
-		var scaled_size := view.custom_minimum_size * view.scale
-		view.position = tile_rect.position + (tile_rect.size - scaled_size) * 0.5
+		if tile_btn.size.x <= 0.0 or tile_btn.size.y <= 0.0:
+			continue
+
+		# Convert tile center from global space into unit_layer local space
+		var tile_center_global := tile_btn.get_global_rect().get_center()
+		var tile_center_local := unit_layer.get_global_transform().affine_inverse() * tile_center_global
+
+		var effective_scale: Vector2 = view.scale
+		var card_size: Vector2 = view.size if view.size != Vector2.ZERO else view.custom_minimum_size
+		var scaled_size: Vector2 = card_size * effective_scale
+
+		view.pivot_offset = Vector2.ZERO
+		view.rotation = 0.0
+		view.position = tile_center_local - scaled_size * 0.5
 
 func _sync_hand(hand_cards: Array) -> void:
 	for view in _hand_views:
@@ -357,9 +401,11 @@ func _sync_hand(hand_cards: Array) -> void:
 		)
 		view.card_hovered.connect(func(_v: CardView, c: CardTypes.CardInstance) -> void:
 			card_inspected.emit(c)
+			_show_action_panel_for_card(_v, c)
 		)
 		view.card_unhovered.connect(func(_v: CardView, _c: CardTypes.CardInstance) -> void:
 			card_inspect_cleared.emit()
+			#_on_card_hover_exit()
 		)
 		view.card_drag_dropped.connect(_on_hand_card_drag_dropped)
 		_hand_views.append(view)
@@ -398,15 +444,18 @@ func _create_card_view() -> CardView:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_P:
 		_debug_print_hand()
-
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_H:
+		hand_panel.visible = not hand_panel.visible
 func _debug_print_hand() -> void:
 	var engine: RuleEngine = controller.engine if controller != null else null
 	
 	if engine == null:
 		print("[HAND DEBUG] controller/engine is null")
 		return
-
-	var hand: Array = engine.hands.get(viewer_player_id) or []
+	var hand_array = engine.hands.get(viewer_player_id)
+	if hand_array == null:
+		hand_array = []
+	var hand: Array = hand_array
 	var names: Array[String] = []
 	for card in hand:
 		if card == null:
@@ -415,7 +464,10 @@ func _debug_print_hand() -> void:
 			names.append("uid=%d:<null data>" % card.uid)
 		else:
 			names.append("%s (uid=%d, zone=%s)" % [card.data.name, card.uid, str(card.zone)])
-
+	print("_input_locked == %s, controller.is_busy == %s, and controller.match_locked == %s."
+	%[
+		str(_input_locked),str(controller.is_busy),str(controller.match_locked)
+	])
 	print(
 		"[HAND DEBUG] p%d count=%d | hand_views=%d | container_children=%d | hand_panel_rect=%s | hand_scroll_rect=%s | cards=%s"
 		% [
@@ -428,3 +480,51 @@ func _debug_print_hand() -> void:
 			", ".join(names)
 		]
 	)
+func _show_action_panel_for_card(view: CardView, card: CardTypes.CardInstance) -> void:
+	if action_panel == null or card == null or card.data == null:
+		return
+	var engine: RuleEngine = controller.engine if controller != null else null
+	var can_act := _can_human_interact() and engine != null
+	var opts := _build_card_action_options(engine, card, can_act)
+	action_panel.show_for_card(card, view.get_global_rect(), opts)
+
+func _on_card_hover_exit() -> void:
+	if action_panel != null:
+		action_panel.schedule_hide()
+
+func _build_card_action_options(engine: RuleEngine, card: CardTypes.CardInstance, can_act: bool) -> Dictionary:
+	var is_hand := card.zone == CardTypes.Zone.HAND
+	var is_board_unit := card.zone == CardTypes.Zone.BOARD and card.data.card_type == CardTypes.CardType.UNIT
+	var is_tactic := card.data.card_type == CardTypes.CardType.TACTIC
+	var affordable := false
+	if engine != null:
+		affordable = ManaResolver.try_pay_cost(engine.mana_pools[viewer_player_id], card.data.mana_cost) != null
+
+	var can_move := false
+	var can_attack := false
+	var can_direct := false
+	if is_board_unit and engine != null:
+		var ready := engine.can_unit_act(viewer_player_id, card)
+		can_move = ready and not engine.board.get_valid_moves(card).is_empty()
+		can_direct = ready and engine.board.can_attack_player(card, 1 - viewer_player_id)
+		for pos in engine.board.tiles.keys():
+			var defender: CardTypes.CardInstance = engine.board.tiles[pos]
+			if defender != null and defender.owner_id != viewer_player_id:
+				if BoardState.chebyshev_dist(card.grid_pos, pos) <= card.data.attack_range and not engine.board.is_blocked_by_ally(card.grid_pos, pos, viewer_player_id):
+					can_attack = true
+					break
+
+	return {
+		"can_mana": is_hand,
+		"mana_enabled": can_act and is_hand,
+		"can_play": is_hand,
+		"play_enabled": can_act and is_hand and affordable,
+		"can_set_tactic": is_hand and is_tactic,
+		"set_tactic_enabled": can_act and is_hand and is_tactic and affordable,
+		"can_move": is_board_unit,
+		"move_enabled": can_act and can_move,
+		"can_attack": is_board_unit,
+		"attack_enabled": can_act and can_attack,
+		"can_direct_attack": is_board_unit,
+		"direct_attack_enabled": can_act and can_direct,
+	}

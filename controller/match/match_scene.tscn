@@ -1,0 +1,11 @@
+[gd_scene load_steps=3 format=3 uid="uid://gvwhgv33juc4"]
+
+[ext_resource type="Script" uid="uid://cd0nncmuvgvqh" path="res://controller/match_bootstrap.gd" id="1_x6ege"]
+[ext_resource type="PackedScene" uid="uid://dyxjybsv5oybo" path="res://scene/board_view.tscn" id="2_0qs4c"]
+
+[node name="MatchScene" type="Node"]
+script = ExtResource("1_x6ege")
+board_view_path = NodePath("BoardView")
+match_controller_path = NodePath("BoardView")
+
+[node name="BoardView" parent="." instance=ExtResource("2_0qs4c")]

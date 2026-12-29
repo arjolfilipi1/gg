@@ -55,13 +55,17 @@ var _home_position: Vector2 = Vector2.ZERO
 @onready var hp_label: Label = $FaceRoot/Margin/VBox/StatsRow/HpLabel
 @onready var status_overlay: ColorRect = $StatusOverlay
 @onready var highlight_border: ColorRect = $HighlightBorder
+var _hover_exit_timer: float = 0.0
+const HOVER_EXIT_GRACE_SEC := 0.06
 
 func _ready() -> void:
-	mouse_entered.connect(_on_mouse_entered)
-	mouse_exited.connect(_on_mouse_exited)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	for child in find_children("*","Control",true,false):
+		if child != null:
+			child.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_base_scale = scale
 	refresh()
-
+	
 func set_base_scale(p_scale: Vector2) -> void:
 	_base_scale = p_scale
 	if not _is_dragging:
@@ -184,7 +188,7 @@ func _update_stats(data: CardTypes.CardData) -> void:
 	var atk := card_instance.current_atk if card_instance.zone == CardTypes.Zone.BOARD else data.attack
 	var hp := card_instance.current_hp if card_instance.zone == CardTypes.Zone.BOARD else data.max_hp
 	atk_label.text = "ATK %d" % atk
-	hp_label.text = "HP %d (R%d/A%d)" % [hp, data.move_range, data.attack_range]
+	hp_label.text = "HP %d " % [hp]
 	hp_label.modulate = Color(1.0, 0.45, 0.45) if hp <= 1 else Color.WHITE
 
 func _update_status_overlay() -> void:
@@ -223,18 +227,32 @@ func _gui_input(event: InputEvent) -> void:
 			position = _home_position
 			card_drag_dropped.emit(self, card_instance, get_global_mouse_position())
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _is_dragging:
 		global_position = get_global_mouse_position() - _drag_offset
+		return
+
+	if _hover_exit_timer > 0.0:
+		_hover_exit_timer -= delta
+		if _hover_exit_timer <= 0.0 and not _is_mouse_over_self():
+			scale = _base_scale
+			z_index = 0
+			card_unhovered.emit(self, card_instance)
+
+func _is_mouse_over_self() -> bool:
+	if card_instance == null or not is_visible_in_tree():
+		return false
+	return get_global_rect().has_point(get_global_mouse_position())
 
 func _on_mouse_entered() -> void:
 	if card_instance == null or _is_dragging:
 		return
+	_hover_exit_timer = 0.0
+	z_index = 50
 	scale = _base_scale * hover_scale
 	card_hovered.emit(self, card_instance)
 
 func _on_mouse_exited() -> void:
-	if _is_dragging:
+	if card_instance == null or _is_dragging:
 		return
-	scale = _base_scale
-	card_unhovered.emit(self, card_instance)
+	_hover_exit_timer = HOVER_EXIT_GRACE_SEC
